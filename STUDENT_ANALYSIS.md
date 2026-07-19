@@ -20,7 +20,7 @@ everything lives in the `cs4603` catalog):
 | Variable | Value |
 |---|---|
 | `DATABRICKS_HOST` | `https://dbc-12b681c6-11a8.cloud.databricks.com` |
-| `DATABRICKS_TOKEN` | *(personal access token — never committed)* |
+| `DATABRICKS_TOKEN` | .... |
 | `DATABRICKS_MODEL` | `databricks-meta-llama-3-3-70b-instruct` |
 | `EMBEDDINGS_ENDPOINT` | `databricks-gte-large-en` |
 | `UC_CATALOG` / `UC_SCHEMA` | `cs4603` / `default` |
@@ -112,7 +112,9 @@ uv run python deployment/deploy.py
 - **Task 2.4** — raw curl (HTTP 200), Path-A parsing
   (`data[0]["messages"][-1]["content"]`), 3 queries, local-vs-deployed comparison
   (answers **identical** — temperature 0 + the same code path and the same managed index
-  on both sides), warm latency 4–9 s per request.
+  on both sides), warm latency 4–9 s per request. Measured true cold start
+  (one timed request against the endpoint while scaled to zero): **47.0 s** to
+  HTTP 200 with a correct cited answer — vs ~5 s warm.
 
 **Deployment war stories (real failures hit and fixed):**
 
@@ -137,7 +139,10 @@ test) gates `deploy` (`needs:` + `if: github.ref == 'refs/heads/main' &&
 github.event_name != 'pull_request'`), `workflow_dispatch` for manual runs,
 `DATABRICKS_HOST`/`DATABRICKS_TOKEN` from GitHub Secrets, final step prints the model
 version + endpoint status. Run #1 on `main` went lint → test → deploy green and
-deployed model **v6** to the endpoint entirely from the runner.
+deployed model **v6** to the endpoint entirely from the runner; an intra-fork PR
+(`docs/student-analysis` → `main`) then demonstrated the lint+test-only path on the
+`pull_request` event, and the post-merge push run deployed **v7**, the version
+currently served.
 
 **Bonus B (`agents.deploy()`):** `uv run python deployment/deploy_agents.py`.
 `agents.deploy()` **rejects** the raw-LangGraph-state schema ("output schema must be
@@ -148,7 +153,9 @@ the same graph in an `mlflow.pyfunc.ChatAgent` (v2 style), registered as
 (`.../ml/review-v2/304b9173e3514b529842fd3ebfd93073/chat`). Three queries were
 submitted through the Review App with ratings and comments; the review app is bound to
 the `pa4-document-analyst` experiment (endpoint tag `MONITOR_EXPERIMENT_ID`), where the
-feedback appears as trace assessments.
+feedback appears as trace assessments. Evidence: `docs/review_app_feedback.png` — the
+Review App chat with all three answers (retrieval, calculation, combined) marked
+**"Feedback saved"**.
 
 **Bonus C (standalone MCP server):** `deployment/mcp_app/app.py` reuses the GIVEN
 FastMCP tools over **streamable-http**; deployed as Databricks App
@@ -418,12 +425,12 @@ outputs in `pa4.ipynb` were captured.
 
 2. **A concrete feedback loop from Review App ratings?**
    Weekly triage loop: (1) pull all traces with assessments from the monitoring
-   experiment (`mlflow.search_traces`), partition into 👍 and 👎; (2) cluster the 👎
+   experiment (`mlflow.search_traces`), partition into "yes" and "no"; (2) cluster the "no"
    by failing node — my own three ratings already produced actionable signal at each
    level: page citations off-by-one vs the report's printed numbering (ingestion:
    derive `page` from printed page labels, not physical PDF index) and scientific
    notation leaking into prose (synthesizer prompt: "write numbers in plain notation");
-   (3) turn every 👎 trace into a regression case — question + corrected expected
+   (3) turn every "no" trace into a regression case — question + corrected expected
    answer — appended to the eval set from Bonus A's gate, so the failure class can
    never silently return; (4) fix prompt/retrieval/plan logic, re-log, and let the
    CI evaluation gate compare candidate vs incumbent on the *grown* eval set before
